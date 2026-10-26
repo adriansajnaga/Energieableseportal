@@ -12,6 +12,9 @@ use TCPDF;
  */
 class Document extends TCPDF
 {
+    /** Briefpapier: Anschrift des Vermieters im Kopf, Firmendaten in der Fußzeile. */
+    private bool $letterhead = false;
+
     public function __construct(string $title, string $orientation = 'P')
     {
         parent::__construct($orientation, 'mm', 'A4', true, 'UTF-8', false);
@@ -41,6 +44,14 @@ class Document extends TCPDF
             $this->Cell(0, 8, (string) Setting::get('landlord_name'), 0, 1, 'L');
         }
 
+        if ($this->letterhead) {
+            $this->setFont('helvetica', '', 8);
+            $this->setTextColor(90, 90, 90);
+            $this->setXY($this->getPageWidth() - 95, 6);
+            $this->MultiCell(80, 3.6, $this->landlordLines("\n"), 0, 'R');
+            $this->setTextColor(0, 0, 0);
+        }
+
         $this->setDrawColor(0, 0, 0);
         $this->setLineWidth(0.3);
         $this->Line(15, $bottom, $this->getPageWidth() - 15, $bottom);
@@ -51,7 +62,33 @@ class Document extends TCPDF
         $this->setY(-14);
         $this->setFont('helvetica', '', 7);
         $this->setTextColor(120, 120, 120);
+
+        if ($this->letterhead) {
+            $this->setDrawColor(180, 180, 180);
+            $this->setLineWidth(0.2);
+            $this->Line(15, $this->GetY() - 1, $this->getPageWidth() - 15, $this->GetY() - 1);
+            $vatId = (string) Setting::get('landlord_vat_id');
+            $this->Cell(0, 5, $this->landlordLines(' · ').($vatId !== '' ? ' · USt-IdNr. '.$vatId : ''), 0, 0, 'L');
+            $this->setX(15);
+        }
+
         $this->Cell(0, 5, $this->getAliasNumPage().' / '.$this->getAliasNbPages(), 0, 0, 'R');
+    }
+
+    /** Für Berichte auf Briefpapier; vor dem ersten AddPage() aufrufen. */
+    public function letterhead(): static
+    {
+        $this->letterhead = true;
+
+        return $this;
+    }
+
+    private function landlordLines(string $separator): string
+    {
+        return collect(['landlord_name', 'landlord_street', 'landlord_city'])
+            ->map(fn (string $key) => trim((string) Setting::get($key)))
+            ->filter()
+            ->join($separator);
     }
 
     public function view(string $view, array $data = []): static

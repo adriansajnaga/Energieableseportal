@@ -84,6 +84,13 @@ class PdfController extends Controller
         return $this->pdf->difference($year)->inline('Abweichungsbericht_'.$year.'.pdf');
     }
 
+    public function annual(int $year): Response
+    {
+        Gate::authorize('view-finance');
+
+        return $this->pdf->annual($year)->inline(Settlement::filePrefix().'Jahresauswertung_Strom_'.$year.'.pdf');
+    }
+
     public function qrList(): Response
     {
         return $this->pdf->qrList()->inline('QR_Codes_Liste_'.now()->format('Y-m-d').'.pdf');

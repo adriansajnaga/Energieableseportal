@@ -29,10 +29,12 @@ new #[Title('Berichte')] class extends Component {
             ['icon' => 'qr-code', 'title' => __('QR-Code-Liste Hausmeister'), 'text' => __('Alle aktiven Zähler mit QR-Code, 5 pro Seite.'), 'url' => route('pdf.qr-list')],
             ['icon' => 'tag', 'title' => __('QR-Code-Etiketten'), 'text' => __('Ein Etikett pro Seite zum Aufkleben am Zähler.'), 'url' => route('pdf.qr-labels')],
             ['icon' => 'clipboard-document-check', 'title' => __('Ablesestatus'), 'text' => __('Zähler, die im laufenden Monat noch fehlen.'), 'url' => route('readings.status'), 'navigate' => true],
-            ['icon' => 'bolt', 'title' => __('Bericht Hauptzähler :month', ['month' => $this->period()->format('m/Y')]), 'text' => __('Versorgerrechnung und abgerechnete Unterzähler des Monats.'), 'url' => route('pdf.main-meters', $month)],
-            ['icon' => 'chart-bar', 'title' => __('Verbrauchsbericht :year', ['year' => $year]), 'text' => __('Jahresübersicht je Mieter und Zähler.'), 'url' => route('pdf.consumption', $year)],
-            ['icon' => 'scale', 'title' => __('Abweichungsbericht :year', ['year' => $year]), 'text' => __('Hauptzähler laut Rechnung gegen Summe der Unterzähler.'), 'url' => route('pdf.difference', $year)],
+            ['icon' => 'banknotes', 'title' => __('Jahresauswertung :year', ['year' => $year]), 'text' => __('Je Monat in Rechnung gestellt und Verbrauch ohne Rechnung (Pauschale), mit Jahressummen. Auf Briefpapier.'), 'url' => route('pdf.annual', $year), 'can' => 'view-finance'],
+            ['icon' => 'bolt', 'title' => __('Bericht Hauptzähler :month', ['month' => $this->period()->format('m/Y')]), 'text' => __('Versorgerrechnung und abgerechnete Unterzähler des Monats.'), 'url' => route('pdf.main-meters', $month), 'can' => 'view-finance'],
+            ['icon' => 'chart-bar', 'title' => __('Verbrauchsbericht :year', ['year' => $year]), 'text' => __('Jahresübersicht je Mieter und Zähler.'), 'url' => route('pdf.consumption', $year), 'can' => 'view-finance'],
+            ['icon' => 'scale', 'title' => __('Abweichungsbericht :year', ['year' => $year]), 'text' => __('Hauptzähler laut Rechnung gegen Summe der Unterzähler.'), 'url' => route('pdf.difference', $year), 'can' => 'view-finance'],
         ] as $report)
+            @continue(isset($report['can']) && auth()->user()->cannot($report['can']))
             <flux:card class="flex flex-col gap-2">
                 <div class="flex items-center gap-2">
                     <flux:icon :name="$report['icon']" class="text-emerald-600" />

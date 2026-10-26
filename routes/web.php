@@ -55,6 +55,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('main-meters/{month}', 'mainMeters')->name('main-meters');
         Route::get('consumption/{year}', 'consumption')->name('consumption');
         Route::get('difference/{year}', 'difference')->name('difference');
+        Route::get('annual/{year}', 'annual')->whereNumber('year')->name('annual');
     });
 
     // Analysator: Leitungsschema mit Messpunkten und mobile Analysatoren.

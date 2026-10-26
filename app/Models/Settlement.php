@@ -166,6 +166,20 @@ class Settlement extends Model
         return $this->type === SettlementType::Invoice && ! $this->invoice_number && ! $this->tenant->issues_invoices;
     }
 
+    /**
+     * Stand der Rechnungsstellung einer Monatsabrechnung für Auswertungen:
+     * invoiced (eigene Rechnung, Sammelrechnung oder extern), flat (Pauschalmieter, nie eine Rechnung) oder open.
+     */
+    public function billingStatus(): string
+    {
+        return match (true) {
+            $this->invoice_number !== null, $this->activeCollective() !== null => 'invoiced',
+            ! $this->tenant->issues_invoices => 'flat',
+            $this->is_invoiced => 'invoiced',
+            default => 'open',
+        };
+    }
+
     /** Dateiname der PDF, z. B. KuB_E-0001.pdf; ohne Rechnungsnummer mit Mieter und Monat. */
     public function pdfFilename(): string
     {

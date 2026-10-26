@@ -11,6 +11,7 @@ use App\Models\Settlement;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\SettlementService;
+use App\Services\Statistics;
 use App\Support\MailSettings;
 use App\Support\QrLabelImage;
 use Database\Seeders\DatabaseSeeder;
@@ -63,6 +64,7 @@ it('returns every PDF', function (string $route, array $params) {
     ['pdf.main-meters', fn () => [Settlement::first()->period->format('Y-m')]],
     ['pdf.consumption', fn () => [Settlement::first()->period->year]],
     ['pdf.difference', fn () => [Settlement::first()->period->year]],
+    ['pdf.annual', fn () => [Settlement::first()->period->year]],
 ]);
 
 it('exports settlements as CSV and DATEV', function () {
@@ -472,4 +474,35 @@ it('offers the yearly overview of a flat-rate tenant next to the badge', functio
 
     $this->actingAs($this->admin)->get($url)->assertOk()
         ->assertHeader('Content-Disposition', 'inline; filename="KuB_Jahresuebersicht_'.str($settlement->tenant->name)->slug().'_'.$settlement->period->year.'.pdf"');
+});
+
+it('sums invoiced, flat-rate and open settlements per month for the annual report', function () {
+    $period = Settlement::effective()->first()->period;
+    $inMonth = Settlement::effective()->whereDate('period', $period->toDateString())->orderBy('id')->get();
+    [$flat, $open] = [$inMonth[0], $inMonth[1]];
+
+    $flat->update(['invoice_number' => null, 'is_invoiced' => false]);
+    $flat->tenant->update(['issues_invoices' => false]);
+    $open->update(['invoice_number' => null, 'is_invoiced' => false]);
+
+    $summary = app(Statistics::class)->yearSummary($period->year);
+    $month = $summary['months'][$period->format('Y-m')];
+
+    expect($month['flat'])->toMatchArray(['kwh' => $flat->billed_kwh, 'net' => (float) $flat->net_amount])
+        ->and($month['open']['kwh'])->toBe($open->billed_kwh)
+        ->and($month['invoiced']['kwh'])->toBe((int) $inMonth->sum('billed_kwh') - $flat->billed_kwh - $open->billed_kwh)
+        ->and($month['all']['net'])->toBe(round((float) $inMonth->sum('net_amount'), 2))
+        ->and($summary['months'])->toHaveCount(12)
+        ->and($summary['total']['supplier']['kwh'])->toBeGreaterThan(0);
+
+    $this->actingAs($this->admin)->get(route('pdf.annual', $period->year))->assertOk()
+        ->assertHeader('Content-Disposition', 'inline; filename="KuB_Jahresauswertung_Strom_'.$period->year.'.pdf"');
+    $this->actingAs($this->caretaker)->get(route('pdf.annual', $period->year))->assertForbidden();
+});
+
+it('offers the annual report only to users who may see finances', function () {
+    $url = route('pdf.annual', now()->year);
+
+    $this->actingAs($this->admin)->get(route('reports.index'))->assertSee($url, false);
+    $this->actingAs($this->caretaker)->get(route('reports.index'))->assertDontSee($url, false);
 });

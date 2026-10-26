@@ -82,6 +82,57 @@ class Statistics
     }
 
     /**
+     * Jahresauswertung je Monat: in Rechnung gestellt, Verbrauch der Pauschalmieter (ohne Rechnung),
+     * abgerechnet, aber noch nicht in Rechnung gestellt (open), alles zusammen (all)
+     * und die Versorgerrechnungen der Hauptzähler (supplier, nur kWh und netto).
+     *
+     * @return array{months: Collection<string, array<string, array{kwh: int, net: float, gross: float}>>, total: array<string, array{kwh: int, net: float, gross: float}>}
+     */
+    public function yearSummary(int $year): array
+    {
+        $from = CarbonImmutable::create($year, 1, 1);
+        $to = $from->endOfYear();
+
+        $settlements = Settlement::query()->effective()
+            ->whereBetween('period', [$from->toDateString(), $to->toDateString()])
+            ->with(['tenant', 'collectives'])
+            ->get();
+
+        // Wie in allen Berichten nur aktive Hauptzähler.
+        $supplier = ElectricityPrice::query()
+            ->whereBetween('month', [$from->toDateString(), $to->toDateString()])
+            ->whereIn('meter_id', Meter::query()->main()->electricity()->active()->select('id'))
+            ->get();
+
+        $sum = fn (Collection $rows, string $kwh = 'billed_kwh') => [
+            'kwh' => (int) round((float) $rows->sum($kwh)),
+            'net' => round((float) $rows->sum('net_amount'), 2),
+            'gross' => round((float) $rows->sum('gross_amount'), 2),
+        ];
+
+        $months = $this->months($from, $to)->mapWithKeys(function (CarbonImmutable $month) use ($settlements, $supplier, $sum) {
+            $rows = $settlements->filter(fn (Settlement $s) => $s->period->isSameMonth($month));
+            $byStatus = $rows->groupBy(fn (Settlement $s) => $s->billingStatus());
+
+            return [$month->format('Y-m') => [
+                'invoiced' => $sum($byStatus->get('invoiced', collect())),
+                'flat' => $sum($byStatus->get('flat', collect())),
+                'open' => $sum($byStatus->get('open', collect())),
+                'all' => $sum($rows),
+                'supplier' => $sum($supplier->filter(fn (ElectricityPrice $p) => $p->month->isSameMonth($month)), 'consumption_kwh'),
+            ]];
+        });
+
+        $total = collect(['invoiced', 'flat', 'open', 'all', 'supplier'])->mapWithKeys(fn (string $key) => [$key => [
+            'kwh' => (int) $months->sum("$key.kwh"),
+            'net' => round((float) $months->sum("$key.net"), 2),
+            'gross' => round((float) $months->sum("$key.gross"), 2),
+        ]])->all();
+
+        return ['months' => $months, 'total' => $total];
+    }
+
+    /**
      * Aktive Zähler ohne freigegebene Ablesung im Monat (Ablesestatus).
      *
      * @return Collection<int, Meter>

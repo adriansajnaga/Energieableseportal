@@ -66,6 +66,12 @@ php artisan energie:import-legacy --photos="C:/sciezka/do/starego/uploads/readin
 - Odczyt (po zalogowaniu, sesja): `GET /api/analyzer/devices`, `GET /api/analyzer/devices/{id}/readings?slot=&from=&to=&reason=`, `GET /api/analyzer/devices/{id}/consumption?slot=&from=&to=&group=day|month` (przerwy przy spadku kWh lub zmianie adresu/modelu w polu `gaps`), `GET /api/analyzer/devices/{id}/export.csv?from=&to=` (średnik, przecinek dziesiętny, UTF-8 z BOM).
 - Czasy w bazie w UTC (`DATETIME`), wyświetlanie w `ENERGIE_ANALYZER_TIMEZONE` (domyślnie Europe/Warsaw).
 
+## Rozliczenie roczne (Jahresauswertung)
+
+- „Berichte → Jahresauswertung {rok}” (Administrator i „Nur lesen”): PDF na papierze firmowym (logo i adres firmy w nagłówku, dane firmy z USt-IdNr. w stopce, dane z „Einstellungen”).
+- Dla każdego miesiąca (według miesiąca rozliczenia): **zafakturowano** (kWh, netto, brutto: faktury pojedyncze i zbiorcze oraz miesiące oznaczone jako rozliczone poza portalem, bez stornowanych), **koszt poboru bez faktury** (najemcy ryczałtowi, kWh i netto według rozliczenia kontrolnego) i **razem**. Jeśli w roku są rozliczone miesiące, które nie są jeszcze na żadnej fakturze, raport pokazuje je w osobnej kolumnie.
+- Na końcu sumy za rok oraz porównanie z fakturami dostawcy dla aktywnych liczników głównych (tylko miesiące z wpisaną fakturą).
+
 ## Role
 
 | Rola | Uprawnienia |

@@ -192,6 +192,23 @@ class PdfFactory
         return $pdf;
     }
 
+    /** Jahresauswertung auf Briefpapier: je Monat in Rechnung gestellt und Verbrauch ohne Rechnung, mit Jahressummen. */
+    public function annual(int $year): Document
+    {
+        $summary = $this->statistics->yearSummary($year);
+
+        $pdf = (new Document(__('Jahresauswertung Stromabrechnung :year', ['year' => $year])))->letterhead();
+        $pdf->AddPage();
+        $pdf->view('pdf.annual', [
+            'year' => $year,
+            'months' => $summary['months'],
+            'total' => $summary['total'],
+            'date' => now(),
+        ] + $this->landlord());
+
+        return $pdf;
+    }
+
     /** Liste für den Hausmeister: 5 Zähler pro Seite mit QR-Code. */
     public function qrList(): Document
     {
