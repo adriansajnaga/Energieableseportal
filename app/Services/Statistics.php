@@ -83,8 +83,9 @@ class Statistics
 
     /**
      * Jahresauswertung je Monat: in Rechnung gestellt, Verbrauch der Pauschalmieter (ohne Rechnung),
-     * abgerechnet, aber noch nicht in Rechnung gestellt (open), alles zusammen (all)
-     * und die Versorgerrechnungen der Hauptzähler (supplier, nur kWh und netto).
+     * abgerechnet, aber noch nicht in Rechnung gestellt (open), alles zusammen (all),
+     * die Versorgerrechnungen der Hauptzähler (supplier, nur kWh und netto) und der nicht über
+     * Unterzähler abgerechnete Verbrauch (uncovered, nur Monate mit Versorgerrechnung, zum Strompreis des Versorgers).
      *
      * @return array{months: Collection<string, array<string, array{kwh: int, net: float, gross: float}>>, total: array<string, array{kwh: int, net: float, gross: float}>}
      */
@@ -113,17 +114,24 @@ class Statistics
         $months = $this->months($from, $to)->mapWithKeys(function (CarbonImmutable $month) use ($settlements, $supplier, $sum) {
             $rows = $settlements->filter(fn (Settlement $s) => $s->period->isSameMonth($month));
             $byStatus = $rows->groupBy(fn (Settlement $s) => $s->billingStatus());
+            $all = $sum($rows);
+            $prices = $supplier->filter(fn (ElectricityPrice $p) => $p->month->isSameMonth($month));
+            $supplierKwh = (float) $prices->sum('consumption_kwh');
+            $uncovered = $supplierKwh > 0 ? (int) round($supplierKwh) - $all['kwh'] : 0;
+            // Mittlerer Nettopreis des Versorgers im Monat (bei mehreren Hauptzählern nach kWh gewichtet).
+            $price = $supplierKwh > 0 ? $prices->sum(fn (ElectricityPrice $p) => (float) $p->consumption_kwh * (float) $p->net_price) / $supplierKwh : 0;
 
             return [$month->format('Y-m') => [
                 'invoiced' => $sum($byStatus->get('invoiced', collect())),
                 'flat' => $sum($byStatus->get('flat', collect())),
                 'open' => $sum($byStatus->get('open', collect())),
-                'all' => $sum($rows),
-                'supplier' => $sum($supplier->filter(fn (ElectricityPrice $p) => $p->month->isSameMonth($month)), 'consumption_kwh'),
+                'all' => $all,
+                'supplier' => $sum($prices, 'consumption_kwh'),
+                'uncovered' => ['kwh' => $uncovered, 'net' => round($uncovered * $price, 2), 'gross' => 0.0],
             ]];
         });
 
-        $total = collect(['invoiced', 'flat', 'open', 'all', 'supplier'])->mapWithKeys(fn (string $key) => [$key => [
+        $total = collect(['invoiced', 'flat', 'open', 'all', 'supplier', 'uncovered'])->mapWithKeys(fn (string $key) => [$key => [
             'kwh' => (int) $months->sum("$key.kwh"),
             'net' => round((float) $months->sum("$key.net"), 2),
             'gross' => round((float) $months->sum("$key.gross"), 2),

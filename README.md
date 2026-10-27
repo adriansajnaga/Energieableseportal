@@ -70,7 +70,7 @@ php artisan energie:import-legacy --photos="C:/sciezka/do/starego/uploads/readin
 
 - „Berichte → Jahresauswertung {rok}” (Administrator i „Nur lesen”): PDF na papierze firmowym (logo i adres firmy w nagłówku, dane firmy z USt-IdNr. w stopce, dane z „Einstellungen”).
 - Dla każdego miesiąca (według miesiąca rozliczenia): **zafakturowano** (kWh, netto, brutto: faktury pojedyncze i zbiorcze oraz miesiące oznaczone jako rozliczone poza portalem, bez stornowanych), **koszt poboru bez faktury** (najemcy ryczałtowi, kWh i netto według rozliczenia kontrolnego) i **razem**. Jeśli w roku są rozliczone miesiące, które nie są jeszcze na żadnej fakturze, raport pokazuje je w osobnej kolumnie.
-- Na końcu sumy za rok oraz porównanie z fakturami dostawcy dla aktywnych liczników głównych (tylko miesiące z wpisaną fakturą).
+- Na końcu sumy za rok oraz porównanie z fakturami dostawcy dla aktywnych liczników głównych (tylko miesiące z wpisaną fakturą): zużycie nierozliczone przez podliczniki w kWh, % i netto € (kWh × cena netto dostawcy z danego miesiąca).
 
 ## Role
 

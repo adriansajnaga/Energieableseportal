@@ -495,6 +495,11 @@ it('sums invoiced, flat-rate and open settlements per month for the annual repor
         ->and($summary['months'])->toHaveCount(12)
         ->and($summary['total']['supplier']['kwh'])->toBeGreaterThan(0);
 
+    // Nicht über Unterzähler abgerechnet: Versorgerverbrauch minus abgerechnete kWh, zum Nettopreis des Versorgers.
+    $price = ElectricityPrice::whereDate('month', $period->toDateString())->first();
+    $uncovered = (int) round((float) $price->consumption_kwh) - (int) $inMonth->sum('billed_kwh');
+    expect($month['uncovered'])->toMatchArray(['kwh' => $uncovered, 'net' => round($uncovered * (float) $price->net_price, 2)]);
+
     $this->actingAs($this->admin)->get(route('pdf.annual', $period->year))->assertOk()
         ->assertHeader('Content-Disposition', 'inline; filename="KuB_Jahresauswertung_Strom_'.$period->year.'.pdf"');
     $this->actingAs($this->caretaker)->get(route('pdf.annual', $period->year))->assertForbidden();

@@ -2,19 +2,17 @@
     $money = fn ($v) => round((float) $v, 2) != 0 ? number_format((float) $v, 2, ',', '.') : '–';
     $kwh = fn ($v) => (int) $v !== 0 ? number_format((int) $v, 0, ',', '.') : '–';
     $monthName = fn (string $key) => \Carbon\Carbon::createFromFormat('!Y-m', $key)->locale('de')->isoFormat('MMMM');
-    $place = trim((string) preg_replace('/^\d{4,5}\s*/', '', (string) $landlord['city']));
     // Spalte "noch nicht in Rechnung gestellt" nur, wenn es im Jahr solche Monate gibt.
     $hasOpen = $total['open']['kwh'] !== 0 || round($total['open']['net'], 2) != 0;
     $w = $hasOpen
         ? ['month' => 10, 'kwh' => 8, 'net' => 10, 'gross' => 10, 'flat_net' => 13, 'all_kwh' => 9, 'all_net' => 14]
         : ['month' => 14, 'kwh' => 10, 'net' => 13, 'gross' => 13, 'flat_net' => 13, 'all_kwh' => 12, 'all_net' => 15];
     // Vergleich mit dem Versorger nur für Monate, in denen eine Versorgerrechnung erfasst ist.
-    $covered = $months->filter(fn (array $m) => $m['supplier']['kwh'] > 0);
-    $supplierKwh = (int) $covered->sum('supplier.kwh');
-    $uncovered = $supplierKwh - (int) $covered->sum('all.kwh');
+    $covered = $months->filter(fn (array $m) => $m['supplier']['kwh'] > 0)->count();
+    $supplierKwh = $total['supplier']['kwh'];
 @endphp
 <table cellspacing="0" cellpadding="0" border="0">
-    <tr><td align="right">{{ $place !== '' ? $place.', ' : '' }}{{ $date->format('d.m.Y') }}</td></tr>
+    <tr><td align="right">{{ $date->format('d.m.Y') }}</td></tr>
 </table>
 <br>
 <span style="font-size:14pt;font-weight:bold;">Jahresauswertung Stromabrechnung {{ $year }}</span>
@@ -118,23 +116,16 @@
     </tr>
     @if ($supplierKwh > 0)
         <tr>
-            <td width="52%">Versorgerrechnungen Hauptzähler ({{ $covered->count() }} {{ $covered->count() === 1 ? 'Monat' : 'Monate' }})</td>
+            <td width="52%">Versorgerrechnungen Hauptzähler ({{ $covered }} {{ $covered === 1 ? 'Monat' : 'Monate' }})</td>
             <td width="14%" align="right">{{ $kwh($total['supplier']['kwh']) }}</td>
             <td width="17%" align="right">{{ $money($total['supplier']['net']) }}</td>
             <td width="17%" align="right">–</td>
         </tr>
         <tr>
-            <td width="52%">Nicht über Unterzähler abgerechnet ({{ number_format($uncovered / $supplierKwh * 100, 1, ',', '.') }} % des Versorgerverbrauchs)</td>
-            <td width="14%" align="right">{{ $kwh($uncovered) }}</td>
-            <td width="17%" align="right">–</td>
+            <td width="52%">Nicht über Unterzähler abgerechnet ({{ number_format($total['uncovered']['kwh'] / $supplierKwh * 100, 1, ',', '.') }} % des Versorgerverbrauchs)</td>
+            <td width="14%" align="right">{{ $kwh($total['uncovered']['kwh']) }}</td>
+            <td width="17%" align="right">{{ $money($total['uncovered']['net']) }}</td>
             <td width="17%" align="right">–</td>
         </tr>
     @endif
 </table>
-<br><br>
-<span style="font-size:7.5pt;color:#555555;">In Rechnung gestellt: Einzel- und Sammelrechnungen sowie extern abgerechnete Monate, ohne stornierte Rechnungen.
-    Verbrauch ohne Rechnung: Mieter mit Pauschale, Kosten laut Kontrollabrechnung (Verbrauch × Mieterpreis, netto).
-    @if ($hasOpen) Noch nicht berechnet: abgerechnete Monate, die noch in keiner Rechnung stehen. @endif
-    Zuordnung nach Abrechnungsmonat; – = keine Abrechnung.
-    @if ($supplierKwh > 0) Vergleich mit dem Versorger nur für Monate mit erfasster Versorgerrechnung. @endif
-</span>
