@@ -484,6 +484,73 @@ class SettlementService
      * Gibt es eine echte Ablesung genau am Periodenende, wird sie verwendet,
      * sonst wird der berechnete Stand als Systemablesung gespeichert.
      */
+    /**
+     * Was ein Neuanfang ab dem Monat löschen würde.
+     *
+     * @return array{settlements: int, numbered: int, delivered: int, first: ?CarbonImmutable, last: ?CarbonImmutable, min_next_number: int}
+     */
+    public function resetPreview(CarbonInterface $from): array
+    {
+        $from = CarbonImmutable::parse($from)->startOfMonth();
+        $settlements = Settlement::query()->whereDate('period', '>=', $from->toDateString())->get(['period', 'invoice_number', 'emailed_at', 'handover_at']);
+
+        return [
+            'settlements' => $settlements->count(),
+            'numbered' => $settlements->whereNotNull('invoice_number')->count(),
+            'delivered' => $settlements->filter->isDelivered()->count(),
+            'first' => $settlements->min('period')?->toImmutable(),
+            'last' => $settlements->max('period')?->toImmutable(),
+            'min_next_number' => (int) Settlement::query()->whereDate('period', '<', $from->toDateString())->max('invoice_number') + 1,
+        ];
+    }
+
+    /**
+     * Neuanfang: löscht alle Abrechnungen ab dem Monat (Monatsabrechnungen, Rechnungen, Sammel- und Stornorechnungen)
+     * und stellt den Rechnungszähler so, dass die nächste Rechnung $nextNumber erhält. Abgelesene Zählerstände bleiben immer.
+     * Die berechneten Stände zum Monatsersten bleiben standardmäßig auch: So lässt sich ab jedem Monat neu abrechnen,
+     * ohne die Monate davor. Mit $deleteCalculated werden sie gelöscht und die Monate der Reihe nach neu berechnet.
+     *
+     * @return int Anzahl gelöschter Abrechnungen
+     */
+    public function resetFrom(CarbonInterface $from, int $nextNumber, bool $deleteCalculated = false): int
+    {
+        $from = CarbonImmutable::parse($from)->startOfMonth();
+
+        return DB::transaction(function () use ($from, $nextNumber, $deleteCalculated) {
+            Setting::query()->firstOrCreate(['key' => 'invoice_counter'], ['value' => Setting::DEFAULTS['invoice_counter']]);
+            $counter = Setting::query()->whereKey('invoice_counter')->lockForUpdate()->first();
+
+            $minNext = $this->resetPreview($from)['min_next_number'];
+
+            if ($nextNumber < $minNext) {
+                throw new RuntimeException(__('Die nächste Rechnungsnummer muss mindestens :number sein, weil Rechnungen vor dem gewählten Monat erhalten bleiben.', ['number' => $minNext]));
+            }
+
+            $settlements = Settlement::query()->whereDate('period', '>=', $from->toDateString())->lockForUpdate()->get();
+            $ids = $settlements->modelKeys();
+            $readingIds = $settlements->pluck('end_reading_id')->filter()->unique();
+
+            DB::table('collective_items')->whereIn('collective_id', $ids)->orWhereIn('settlement_id', $ids)->delete();
+            // Einzeln löschen, damit jede Abrechnung im Änderungsprotokoll steht.
+            $settlements->each->delete();
+
+            if ($deleteCalculated) {
+                // Vom System berechnete Endstände, sofern keine verbleibende Abrechnung sie nutzt.
+                Reading::query()->whereKey($readingIds)
+                    ->where('source', ReadingSource::System)
+                    ->whereNotIn('id', Settlement::query()->whereNotNull('start_reading_id')->select('start_reading_id'))
+                    ->whereNotIn('id', Settlement::query()->whereNotNull('end_reading_id')->select('end_reading_id'))
+                    ->get()
+                    ->each->delete();
+            }
+
+            $counter->update(['value' => (string) ($nextNumber - 1)]);
+            Setting::forgetCache();
+
+            return count($ids);
+        });
+    }
+
     private function endReading(SettlementCandidate $candidate, Reading $sample, SettlementCalculation $calc, ?User $user): Reading
     {
         $existing = Reading::query()

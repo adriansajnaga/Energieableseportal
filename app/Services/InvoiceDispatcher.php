@@ -1,0 +1,126 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\SettlementType;
+use App\Mail\LandlordInvoicesMail;
+use App\Models\Settlement;
+use App\Support\MailSettings;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Mail;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Versand aller noch nicht zugestellten Rechnungen: per E-Mail an Mieter mit E-Mail-Zustellung,
+ * die übrigen an den Vermieter zur persönlichen Übergabe. Danach erhält der Vermieter einen
+ * Versandbericht mit den per E-Mail versendeten Rechnungen.
+ */
+class InvoiceDispatcher
+{
+    public function __construct(private InvoiceMailer $mailer) {}
+
+    /**
+     * Rechnungen mit Nummer bis einschließlich des Monats, die weder per E-Mail versendet
+     * noch dem Vermieter zur Übergabe geschickt wurden.
+     *
+     * @return Collection<int, Settlement>
+     */
+    public function pending(CarbonInterface $upTo): Collection
+    {
+        return Settlement::query()->numbered()
+            ->whereNull('emailed_at')
+            ->whereNull('handover_at')
+            ->whereDate('period', '<=', CarbonImmutable::parse($upTo)->endOfMonth()->toDateString())
+            ->with(['tenant', 'cancels'])
+            ->orderBy('invoice_number')
+            ->get()
+            // Stornierte Rechnungen nicht mehr zustellen, Stornorechnungen nur zu bereits zugestellten Rechnungen.
+            ->reject(fn (Settlement $s) => $s->isCancelled())
+            ->reject(fn (Settlement $s) => $s->type === SettlementType::Cancellation && ! $s->cancels?->isDelivered())
+            ->values();
+    }
+
+    /**
+     * Fehlende Empfängeradressen des Vermieters für die anstehenden Rechnungen (leer = alles bereit).
+     *
+     * @param  Collection<int, Settlement>  $pending
+     * @return array<int, string>
+     */
+    public function problems(Collection $pending): array
+    {
+        $problems = [];
+
+        if ($pending->contains(fn (Settlement $s) => $s->tenant->deliversByEmail()) && ! MailSettings::addresses('landlord_report_email')) {
+            $problems[] = __('In den Einstellungen fehlt die E-Mail-Adresse des Vermieters für den Versandbericht.');
+        }
+
+        if ($pending->contains(fn (Settlement $s) => ! $s->tenant->deliversByEmail()) && ! $this->handoverAddresses()) {
+            $problems[] = __('In den Einstellungen fehlt die E-Mail-Adresse des Vermieters für Rechnungen zur persönlichen Übergabe.');
+        }
+
+        return $problems;
+    }
+
+    /** @return array<int, string> */
+    public function handoverAddresses(): array
+    {
+        return MailSettings::addresses('landlord_handover_email') ?: MailSettings::addresses('landlord_report_email');
+    }
+
+    /**
+     * @return array{emailed: int, handover: int, errors: array<int, string>}
+     */
+    public function dispatch(CarbonInterface $upTo): array
+    {
+        $pending = $this->pending($upTo);
+
+        if ($problems = $this->problems($pending)) {
+            throw new RuntimeException(implode(' ', $problems));
+        }
+
+        [$byEmail, $byLandlord] = $pending->partition(fn (Settlement $s) => $s->tenant->deliversByEmail());
+        $sent = collect();
+        $failed = [];
+        $errors = [];
+
+        foreach ($byEmail as $settlement) {
+            try {
+                $this->mailer->send($settlement, $settlement->tenant->email);
+                $sent->push($settlement);
+            } catch (Throwable $e) {
+                report($e);
+                $failed[] = ['settlement' => $settlement, 'error' => $e->getMessage()];
+                $errors[] = __('Rechnung :number an :email: :message', [
+                    'number' => $settlement->formattedNumber(), 'email' => $settlement->tenant->email, 'message' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        $handedOver = 0;
+
+        if ($byLandlord->isNotEmpty()) {
+            try {
+                Mail::to($this->handoverAddresses())->sendNow(new LandlordInvoicesMail(LandlordInvoicesMail::HANDOVER, $byLandlord->values()));
+                $byLandlord->each->update(['handover_at' => now()]);
+                $handedOver = $byLandlord->count();
+            } catch (Throwable $e) {
+                report($e);
+                $errors[] = __('Rechnungen zur Übergabe an den Vermieter: :message', ['message' => $e->getMessage()]);
+            }
+        }
+
+        if ($sent->isNotEmpty() || $failed) {
+            try {
+                Mail::to(MailSettings::addresses('landlord_report_email'))->sendNow(new LandlordInvoicesMail(LandlordInvoicesMail::REPORT, $sent, $failed));
+            } catch (Throwable $e) {
+                report($e);
+                $errors[] = __('Versandbericht an den Vermieter: :message', ['message' => $e->getMessage()]);
+            }
+        }
+
+        return ['emailed' => $sent->count(), 'handover' => $handedOver, 'errors' => $errors];
+    }
+}

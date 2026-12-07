@@ -34,6 +34,12 @@ class Tenant extends Model
         ];
     }
 
+    /** Rechnungen per E-Mail an den Mieter; sonst erhält sie der Vermieter zur persönlichen Übergabe. */
+    public function deliversByEmail(): bool
+    {
+        return $this->send_invoices_by_email && filled($this->email);
+    }
+
     public function meters(): HasMany
     {
         return $this->hasMany(Meter::class);

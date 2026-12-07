@@ -32,6 +32,9 @@ class Setting extends Model
         'landlord_city' => '24119 Kronshagen',
         'landlord_vat_id' => 'DE353468347',
         'site_address' => "Wrangelstraße\n24539 Neumünster",
+        // Empfänger des Versandberichts und der Rechnungen zur persönlichen Übergabe (mehrere mit Komma getrennt)
+        'landlord_report_email' => '',
+        'landlord_handover_email' => '',
         'caretaker_email' => '',
         // Geheimer Link zum Ablesestatus ohne Anmeldung; leer = deaktiviert
         'status_token' => '',

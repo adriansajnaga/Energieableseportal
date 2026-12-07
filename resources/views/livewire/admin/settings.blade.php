@@ -31,6 +31,15 @@ new #[Title('Einstellungen')] class extends Component {
 
     public function save(): void
     {
+        // Eine oder mehrere Adressen, getrennt durch Komma.
+        $addresses = function (string $attribute, mixed $value, Closure $fail) {
+            foreach (MailSettings::splitAddresses((string) $value) as $address) {
+                if (filter_var($address, FILTER_VALIDATE_EMAIL) === false) {
+                    $fail(__('Ungültige E-Mail-Adresse: :address', ['address' => $address]));
+                }
+            }
+        };
+
         $this->validate([
             'values.price_factor' => ['required', 'numeric', 'min:0.5', 'max:5'],
             'values.vat_rate' => ['required', 'numeric', 'min:0', 'max:100'],
@@ -45,6 +54,8 @@ new #[Title('Einstellungen')] class extends Component {
             'values.landlord_city' => ['nullable', 'string', 'max:255'],
             'values.landlord_vat_id' => ['nullable', 'string', 'max:50'],
             'values.site_address' => ['nullable', 'string', 'max:500'],
+            'values.landlord_report_email' => ['nullable', 'string', 'max:500', $addresses],
+            'values.landlord_handover_email' => ['nullable', 'string', 'max:500', $addresses],
             'values.caretaker_email' => ['nullable', 'email'],
             'values.datev_revenue_account' => ['nullable', 'string', 'max:10'],
             'values.datev_tax_key' => ['nullable', 'string', 'max:5'],
@@ -58,6 +69,10 @@ new #[Title('Einstellungen')] class extends Component {
             'values.mail_invoice_body' => ['required', 'string', 'max:5000'],
             'mailPassword' => ['nullable', 'string', 'max:255'],
         ]);
+
+        foreach (['landlord_report_email', 'landlord_handover_email'] as $key) {
+            $this->values[$key] = implode(', ', MailSettings::splitAddresses((string) $this->values[$key]));
+        }
 
         // Der Rechnungszähler wird nur über die Abrechnung fortgeschrieben.
         foreach (collect($this->values)->except(['invoice_counter', 'mail_password', 'status_token']) as $key => $value) {
@@ -121,6 +136,12 @@ new #[Title('Einstellungen')] class extends Component {
                 <flux:input wire:model="values.landlord_city" :label="__('PLZ Ort')" />
             </div>
             <flux:textarea wire:model="values.site_address" :label="__('Verbrauchsstelle')" rows="2" class="mt-4" />
+            <div class="mt-4 grid gap-4 sm:grid-cols-2">
+                <flux:input wire:model="values.landlord_report_email" :label="__('E-Mail Vermieter: Versandbericht')"
+                    :description="__('Erhält nach dem Rechnungsversand die Liste der per E-Mail versendeten Rechnungen mit allen PDFs. Mehrere Adressen mit Komma trennen.')" />
+                <flux:input wire:model="values.landlord_handover_email" :label="__('E-Mail Vermieter: Rechnungen zur Übergabe')"
+                    :description="__('Erhält die Rechnungen der Mieter ohne E-Mail-Zustellung zum Ausdrucken und Übergeben. Leer = Adresse für den Versandbericht.')" />
+            </div>
         </flux:fieldset>
 
         <flux:fieldset>

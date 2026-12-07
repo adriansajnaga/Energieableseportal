@@ -31,7 +31,8 @@ new #[Title('Mieter')] class extends Component {
     public string $phone = '';
     public string $email = '';
     public string $price_factor = '';
-    public bool $send_invoices_by_email = false;
+    // Zustellung der Rechnungen: email = per E-Mail an den Mieter, landlord = Vermieter übergibt sie persönlich
+    public string $delivery = 'landlord';
     public bool $issues_invoices = true;
     public bool $is_active = true;
     public string $active_from = '';
@@ -74,7 +75,7 @@ new #[Title('Mieter')] class extends Component {
             ...collect($tenant->only(['name', 'street', 'zip', 'city', 'phone', 'email']))->map(fn ($v) => (string) $v)->all(),
             'debtor_number' => (string) $tenant->debtor_number,
             'price_factor' => (string) $tenant->price_factor,
-            'send_invoices_by_email' => $tenant->send_invoices_by_email,
+            'delivery' => $tenant->send_invoices_by_email ? 'email' : 'landlord',
             'issues_invoices' => $tenant->issues_invoices,
             'is_active' => $tenant->is_active,
             'active_from' => $tenant->active_from?->toDateString() ?? '',
@@ -94,14 +95,17 @@ new #[Title('Mieter')] class extends Component {
             'zip' => ['nullable', 'string', 'max:10'],
             'city' => ['nullable', 'string', 'max:255'],
             'phone' => ['nullable', 'string', 'max:50'],
-            'email' => ['nullable', 'email', 'max:255', 'required_if:send_invoices_by_email,true'],
+            'email' => ['nullable', 'email', 'max:255', 'required_if:delivery,email'],
             'price_factor' => ['nullable', 'numeric', 'min:0.5', 'max:5'],
-            'send_invoices_by_email' => ['boolean'],
+            'delivery' => ['required', 'in:email,landlord'],
             'issues_invoices' => ['boolean'],
             'is_active' => ['boolean'],
             'active_from' => ['nullable', 'date'],
             'active_until' => ['nullable', 'date', 'after_or_equal:active_from'],
-        ]);
+        ], ['email.required_if' => __('Für die Zustellung per E-Mail bitte eine E-Mail-Adresse eintragen.')]);
+
+        $data['send_invoices_by_email'] = $data['delivery'] === 'email';
+        unset($data['delivery']);
 
         $data = array_map(fn ($v) => $v === '' ? null : $v, $data);
 
@@ -135,7 +139,7 @@ new #[Title('Mieter')] class extends Component {
 
     private function resetForm(): void
     {
-        $this->reset(['editingId', 'name', 'debtor_number', 'street', 'zip', 'city', 'phone', 'email', 'price_factor', 'send_invoices_by_email', 'active_from', 'active_until']);
+        $this->reset(['editingId', 'name', 'debtor_number', 'street', 'zip', 'city', 'phone', 'email', 'price_factor', 'delivery', 'active_from', 'active_until']);
         $this->issues_invoices = true;
         $this->is_active = true;
         $this->resetValidation();
@@ -182,7 +186,10 @@ new #[Title('Mieter')] class extends Component {
                         {{ $tenant->phone }}
                         @if ($tenant->email)
                             <br><span class="text-xs text-zinc-500">{{ $tenant->email }}</span>
-                            @if ($tenant->send_invoices_by_email) <flux:icon.envelope variant="micro" class="inline text-emerald-600" /> @endif
+                            @if ($tenant->deliversByEmail()) <flux:icon.envelope variant="micro" class="inline text-emerald-600" /> @endif
+                        @endif
+                        @if ($tenant->issues_invoices && ! $tenant->deliversByEmail())
+                            <br><span class="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-500"><flux:icon.hand-raised variant="micro" /> {{ __('Übergabe durch Vermieter') }}</span>
                         @endif
                     </flux:table.cell>
                     <flux:table.cell align="center">{{ $tenant->meters_count }}</flux:table.cell>
@@ -234,7 +241,11 @@ new #[Title('Mieter')] class extends Component {
             <flux:input wire:model="price_factor" :label="__('Individueller Preisfaktor')" :description="__('Leer lassen für den Standardwert aus den Einstellungen.')" type="number" step="0.001" />
             <flux:switch wire:model.live="issues_invoices" :label="__('Rechnungen ausstellen')" :description="__('Aus = Pauschalmieter: Die Abrechnung dient nur der Kontrolle, es wird nie eine Rechnung mit Nummer erstellt.')" />
             @if ($issues_invoices)
-                <flux:switch wire:model="send_invoices_by_email" :label="__('Rechnungen per E-Mail senden')" />
+                <flux:radio.group wire:model="delivery" :label="__('Zustellung der Rechnungen')">
+                    <flux:radio value="email" :label="__('Per E-Mail an den Mieter')" />
+                    <flux:radio value="landlord" :label="__('Über den Vermieter (persönliche Übergabe)')"
+                        :description="__('Für Mieter ohne E-Mail: Beim Versand geht die Rechnung an den Vermieter, der sie ausdruckt und übergibt.')" />
+                </flux:radio.group>
             @endif
             <flux:switch wire:model="is_active" :label="__('Aktiv')" :description="__('Beim Deaktivieren werden die Zähler vom Mieter gelöst.')" />
 

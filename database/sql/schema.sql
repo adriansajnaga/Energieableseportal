@@ -100,6 +100,7 @@ create table `site_plan_markers` (`id` bigint unsigned not null auto_increment p
 alter table `site_plan_markers` add constraint `site_plan_markers_site_plan_id_foreign` foreign key (`site_plan_id`) references `site_plans` (`id`) on delete cascade  ;
 alter table `site_plan_markers` add constraint `site_plan_markers_meter_id_foreign` foreign key (`meter_id`) references `meters` (`id`) on delete cascade  ;
 alter table `site_plan_markers` add unique `site_plan_markers_site_plan_id_meter_id_unique`(`site_plan_id`, `meter_id`)  ;
+alter table `settlements` add `handover_at` timestamp null after `emailed_to`  ;
 
 INSERT INTO `migrations` (`migration`, `batch`) VALUES
 ('0001_01_01_000000_create_users_table', 1),
@@ -115,4 +116,5 @@ INSERT INTO `migrations` (`migration`, `batch`) VALUES
 ('2026_10_07_000001_add_analyzer_fields_to_meters_table', 1),
 ('2026_10_07_000002_create_analyzer_tables', 1),
 ('2026_10_08_000001_create_site_plans_table', 1),
-('2026_10_08_000002_create_site_plan_markers_table', 1);
+('2026_10_08_000002_create_site_plan_markers_table', 1),
+('2026_12_07_000001_add_handover_at_to_settlements_table', 1);

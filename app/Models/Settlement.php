@@ -21,7 +21,7 @@ class Settlement extends Model
         'start_reading_id', 'end_reading_id', 'sample_reading_id', 'starts_on', 'ends_on',
         'consumption_kwh', 'meter_factor', 'billed_kwh', 'base_price', 'price_factor', 'unit_price',
         'net_amount', 'vat_rate', 'vat_amount', 'gross_amount', 'is_invoiced', 'cancels_id',
-        'cancelled_at', 'emailed_at', 'emailed_to', 'created_by', 'legacy_id',
+        'cancelled_at', 'emailed_at', 'emailed_to', 'handover_at', 'created_by', 'legacy_id',
     ];
 
     protected $attributes = [
@@ -49,6 +49,7 @@ class Settlement extends Model
             'is_invoiced' => 'boolean',
             'cancelled_at' => 'datetime',
             'emailed_at' => 'datetime',
+            'handover_at' => 'datetime',
         ];
     }
 
@@ -156,8 +157,13 @@ class Settlement extends Model
             return '---';
         }
 
-        return Setting::get('invoice_prefix')
-            .str_pad((string) $this->invoice_number, (int) Setting::get('invoice_digits'), '0', STR_PAD_LEFT);
+        return self::numberLabel($this->invoice_number);
+    }
+
+    /** Rechnungsnummer mit Präfix und Stellen aus den Einstellungen, z. B. 1 → E-0001. */
+    public static function numberLabel(int $number): string
+    {
+        return Setting::get('invoice_prefix').str_pad((string) $number, (int) Setting::get('invoice_digits'), '0', STR_PAD_LEFT);
     }
 
     /** Abrechnung eines Pauschalmieters (nur zur Kontrolle, nie eine Rechnung). */
@@ -204,6 +210,12 @@ class Settlement extends Model
     public function canBeEmailed(): bool
     {
         return $this->invoice_number !== null;
+    }
+
+    /** Per E-Mail an den Mieter versendet oder dem Vermieter zur persönlichen Übergabe geschickt. */
+    public function isDelivered(): bool
+    {
+        return $this->emailed_at !== null || $this->handover_at !== null;
     }
 
     public function isCancelled(): bool

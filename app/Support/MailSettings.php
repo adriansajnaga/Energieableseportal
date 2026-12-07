@@ -76,6 +76,22 @@ class MailSettings
         return self::render((string) Setting::get('mail_invoice_body'), $settlement);
     }
 
+    /**
+     * Adressen aus einer Einstellung mit einer oder mehreren E-Mail-Adressen (Komma, Semikolon oder Leerzeichen).
+     *
+     * @return array<int, string>
+     */
+    public static function addresses(string $key): array
+    {
+        return self::splitAddresses((string) Setting::get($key));
+    }
+
+    /** @return array<int, string> */
+    public static function splitAddresses(string $value): array
+    {
+        return collect(preg_split('/[\s,;]+/', $value, -1, PREG_SPLIT_NO_EMPTY))->unique()->values()->all();
+    }
+
     public static function render(string $template, Settlement $settlement): string
     {
         $money = fn ($v) => number_format((float) $v, 2, ',', '.').' €';

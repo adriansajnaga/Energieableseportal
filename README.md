@@ -66,6 +66,20 @@ php artisan energie:import-legacy --photos="C:/sciezka/do/starego/uploads/readin
 - Odczyt (po zalogowaniu, sesja): `GET /api/analyzer/devices`, `GET /api/analyzer/devices/{id}/readings?slot=&from=&to=&reason=`, `GET /api/analyzer/devices/{id}/consumption?slot=&from=&to=&group=day|month` (przerwy przy spadku kWh lub zmianie adresu/modelu w polu `gaps`), `GET /api/analyzer/devices/{id}/export.csv?from=&to=` (średnik, przecinek dziesiętny, UTF-8 z BOM).
 - Czasy w bazie w UTC (`DATETIME`), wyświetlanie w `ENERGIE_ANALYZER_TIMEZONE` (domyślnie Europe/Warsaw).
 
+## Wysyłka faktur
+
+- Przy najemcy „Zustellung der Rechnungen”: **e-mailem do najemcy** albo **przez wynajmującego** (przekazanie osobiście, np. najemcy bez adresu e-mail). Najemca bez adresu e-mail zawsze trafia do przekazania osobiście.
+- W „Einstellungen → Vermieter”: „E-Mail Vermieter: Versandbericht” i „E-Mail Vermieter: Rechnungen zur Übergabe” (w każdym polu jeden lub kilka adresów oddzielonych przecinkiem; puste drugie pole = adres raportu).
+- „Abrechnung → Rechnungen versenden” wysyła wszystkie jeszcze niedoręczone faktury do wybranego miesiąca (bez stornowanych): e-mailem do najemców, a potem do wynajmującego dwa e-maile: **raport wysyłki** (tabela: najemca, adres, kiedy wysłano, numer faktury, okres, kwota brutto; w załączniku wysłane faktury, plus lista nieudanych wysyłek) i **faktury do przekazania osobiście** (tabela i PDF do wydruku). Doręczone faktury mają status „Versendet” albo „Übergabe” (`settlements.emailed_at` / `handover_at`); nieudane wysyłki zostają do ponownej wysyłki.
+- Wysyłka idzie od razu (bez kolejki), więc przy wielu fakturach trwa dłużej.
+
+## Usuwanie rozliczeń i nowy początek
+
+- „Abrechnung → Weitere Aktionen → Abrechnungen löschen und neu beginnen” (tylko administrator): usuwa wszystkie rozliczenia od wybranego miesiąca (domyślnie od pierwszego, czyli wszystkie): rozliczenia miesięczne, faktury, faktury zbiorcze i korygujące.
+- Stany liczników zostają, także stany na 1. dzień miesiąca wyliczone przy rozliczeniu, więc można zacząć rozliczać od dowolnego miesiąca bez rozliczania wcześniejszych. Opcja „Auch die bei der Abrechnung berechneten Zählerstände löschen” usuwa też te wyliczone stany (gdy były błędne); wtedy miesiące od wybranego trzeba rozliczyć po kolei.
+- „Nächste Rechnungsnummer” ustawia licznik faktur (domyślnie 1, a gdy zostają wcześniejsze faktury: ich najwyższy numer + 1). Potwierdzenie przez wpisanie `RESET`. Każde usunięte rozliczenie jest zapisane w dzienniku zmian.
+- Faktury już wysłane do najemców zostają u nich, a ich numery zostaną nadane ponownie.
+
 ## Rozliczenie roczne (Jahresauswertung)
 
 - „Berichte → Jahresauswertung {rok}” (Administrator i „Nur lesen”): PDF na papierze firmowym (logo i adres firmy w nagłówku, dane firmy z USt-IdNr. w stopce, dane z „Einstellungen”).

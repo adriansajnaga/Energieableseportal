@@ -4,10 +4,12 @@ use App\Enums\SettlementType;
 use App\Livewire\Concerns\WithWorkingMonth;
 use App\Models\Settlement;
 use App\Models\Tenant;
+use App\Services\InvoiceDispatcher;
 use App\Services\InvoiceMailer;
 use App\Services\SettlementCandidate;
 use App\Services\SettlementService;
 use App\Support\MailSettings;
+use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -36,6 +38,15 @@ new #[Title('Abrechnung')] class extends Component {
     public string $emailSubject = '';
 
     public string $emailBody = '';
+
+    // Neuanfang: alle Abrechnungen ab einem Monat löschen
+    public string $resetFrom = '';
+
+    public string $resetNextNumber = '1';
+
+    public string $resetConfirm = '';
+
+    public bool $resetDeleteCalculated = false;
 
     #[Computed]
     public function detail(): ?Settlement
@@ -262,6 +273,105 @@ new #[Title('Abrechnung')] class extends Component {
             : __('Abrechnung storniert.'), variant: 'success');
     }
 
+    /** Noch nicht zugestellte Rechnungen bis zum Monat, aufgeteilt nach Zustellweg. */
+    #[Computed]
+    public function delivery(): array
+    {
+        $dispatcher = app(InvoiceDispatcher::class);
+        $pending = $dispatcher->pending($this->period());
+        [$byEmail, $byLandlord] = $pending->partition(fn (Settlement $s) => $s->tenant->deliversByEmail());
+
+        return [
+            'pending' => $pending,
+            'by_email' => $byEmail->count(),
+            'by_landlord' => $byLandlord->count(),
+            'report_to' => MailSettings::addresses('landlord_report_email'),
+            'handover_to' => $dispatcher->handoverAddresses(),
+            'problems' => $dispatcher->problems($pending),
+        ];
+    }
+
+    public function dispatchInvoices(InvoiceDispatcher $dispatcher): void
+    {
+        Gate::authorize('manage');
+        @set_time_limit(300);
+
+        try {
+            $result = $dispatcher->dispatch($this->period());
+        } catch (RuntimeException $e) {
+            Flux::toast($e->getMessage(), variant: 'danger');
+
+            return;
+        }
+
+        unset($this->delivery, $this->candidates, $this->collectives, $this->cancellations, $this->detail);
+        Flux::modal('dispatch')->close();
+        Flux::toast(__(':emailed per E-Mail an Mieter versendet, :handover an den Vermieter zur persönlichen Übergabe.', [
+            'emailed' => $result['emailed'],
+            'handover' => $result['handover'],
+        ]), variant: $result['errors'] ? 'warning' : 'success');
+
+        foreach ($result['errors'] as $error) {
+            Flux::toast($error, variant: 'danger');
+        }
+    }
+
+    public function openReset(): void
+    {
+        Gate::authorize('manage');
+        $first = Settlement::query()->min('period');
+        $this->resetFrom = $first ? CarbonImmutable::parse($first)->format('Y-m') : $this->period()->format('Y-m');
+        $this->updatedResetFrom();
+        $this->resetConfirm = '';
+        $this->resetDeleteCalculated = false;
+        $this->resetValidation();
+        Flux::modal('reset')->show();
+    }
+
+    public function updatedResetFrom(): void
+    {
+        unset($this->resetPreview);
+        $this->resetNextNumber = (string) ($this->resetPreview['min_next_number'] ?? 1);
+    }
+
+    #[Computed]
+    public function resetPreview(): ?array
+    {
+        if (preg_match('/^\d{4}-\d{2}$/', $this->resetFrom) !== 1) {
+            return null;
+        }
+
+        return app(SettlementService::class)->resetPreview(CarbonImmutable::createFromFormat('!Y-m', $this->resetFrom));
+    }
+
+    public function resetSettlements(SettlementService $service): void
+    {
+        Gate::authorize('manage');
+        $this->validate([
+            'resetFrom' => ['required', 'date_format:Y-m'],
+            'resetNextNumber' => ['required', 'integer', 'min:1'],
+            'resetConfirm' => ['required', 'in:RESET'],
+        ], ['resetConfirm.in' => __('Bitte zur Bestätigung RESET eingeben.')]);
+
+        @set_time_limit(300);
+
+        try {
+            $deleted = $service->resetFrom(CarbonImmutable::createFromFormat('!Y-m', $this->resetFrom), (int) $this->resetNextNumber, $this->resetDeleteCalculated);
+        } catch (RuntimeException $e) {
+            $this->addError('resetNextNumber', $e->getMessage());
+
+            return;
+        }
+
+        $this->detailId = null;
+        unset($this->candidates, $this->collectives, $this->cancellations, $this->openTenantsCount, $this->delivery, $this->resetPreview, $this->detail);
+        Flux::modal('reset')->close();
+        Flux::toast(__(':count Abrechnungen gelöscht. Die nächste Rechnung erhält die Nummer :number.', [
+            'count' => $deleted,
+            'number' => Settlement::numberLabel((int) $this->resetNextNumber),
+        ]), variant: 'success');
+    }
+
     public function badgeColor(string $status): string
     {
         return match ($status) {
@@ -287,6 +397,9 @@ new #[Title('Abrechnung')] class extends Component {
             wire:confirm="{{ __('Für jeden Mieter eine Sammelrechnung über alle noch nicht in Rechnung gestellten Abrechnungen bis :month erstellen?', ['month' => $this->period()->format('m/Y')]) }}">
             {{ __('Sammelrechnungen erstellen (:count)', ['count' => $this->openTenantsCount]) }}
         </flux:button>
+        <flux:modal.trigger name="dispatch">
+            <flux:button icon="paper-airplane" :disabled="$this->delivery['pending']->isEmpty()">{{ __('Rechnungen versenden (:count)', ['count' => $this->delivery['pending']->count()]) }}</flux:button>
+        </flux:modal.trigger>
         <flux:dropdown>
             <flux:button icon="ellipsis-horizontal" icon-trailing="chevron-down">{{ __('Weitere Aktionen') }}</flux:button>
             <flux:menu>
@@ -295,6 +408,8 @@ new #[Title('Abrechnung')] class extends Component {
                 <flux:menu.separator />
                 <flux:menu.item icon="arrow-down-tray" :href="route('export.settlements', $month)">{{ __('Exportieren: Abrechnungen (CSV)') }}</flux:menu.item>
                 <flux:menu.item icon="arrow-down-tray" :href="route('export.datev', $month)">{{ __('Exportieren: DATEV Buchungsstapel (CSV)') }}</flux:menu.item>
+                <flux:menu.separator />
+                <flux:menu.item icon="trash" variant="danger" wire:click="openReset">{{ __('Abrechnungen löschen und neu beginnen') }}</flux:menu.item>
             </flux:menu>
         </flux:dropdown>
         @else
@@ -341,6 +456,10 @@ new #[Title('Abrechnung')] class extends Component {
                         @if ($document?->emailed_at)
                             <flux:tooltip :content="__('am :date an :email', ['date' => $document->emailed_at->format('d.m.Y H:i'), 'email' => $document->emailed_to ?? $candidate->tenant->email])">
                                 <flux:badge size="sm" color="green" icon="envelope">{{ __('Versendet') }}</flux:badge>
+                            </flux:tooltip>
+                        @elseif ($document?->handover_at)
+                            <flux:tooltip :content="__('am :date an den Vermieter zur persönlichen Übergabe', ['date' => $document->handover_at->format('d.m.Y H:i')])">
+                                <flux:badge size="sm" color="green" icon="hand-raised">{{ __('Übergabe') }}</flux:badge>
                             </flux:tooltip>
                         @endif
                         @if ($inCollective)
@@ -399,6 +518,7 @@ new #[Title('Abrechnung')] class extends Component {
                     <button type="button" wire:click="showDetail({{ $c->id }})" class="font-medium text-emerald-700 hover:underline dark:text-emerald-400 {{ $c->isCancelled() ? 'line-through' : '' }}">{{ $c->formattedNumber() }}</button>
                     <span>· {{ $c->tenant->name }} · {{ trans_choice(':count Position|:count Positionen', $c->items->count()) }} · {{ $c->starts_on->format('d.m.Y') }} – {{ $c->ends_on->format('d.m.Y') }} · {{ number_format($c->gross_amount, 2, ',', '.') }} €</span>
                     @if ($c->emailed_at) <flux:badge size="sm" color="green" icon="envelope">{{ __('Versendet') }}</flux:badge> @endif
+                    @if ($c->handover_at) <flux:badge size="sm" color="green" icon="hand-raised">{{ __('Übergabe') }}</flux:badge> @endif
                     @can('manage')
                         @unless ($c->isCancelled())
                             <flux:button size="xs" variant="ghost" icon="x-circle" wire:click="cancel({{ $c->id }})" wire:confirm="{{ __('Sammelrechnung stornieren? Die Monate können danach erneut abgerechnet werden.') }}" :tooltip="__('Stornieren')" />
@@ -417,10 +537,102 @@ new #[Title('Abrechnung')] class extends Component {
                     <button type="button" wire:click="showDetail({{ $c->id }})" class="font-medium text-emerald-700 hover:underline dark:text-emerald-400">{{ $c->formattedNumber() }}</button>
                     · {{ $c->tenant->name }} · {{ $c->meterNumbers() }} · {{ number_format($c->gross_amount, 2, ',', '.') }} €
                     @if ($c->emailed_at) <flux:badge size="sm" color="green" icon="envelope">{{ __('Versendet') }}</flux:badge> @endif
+                    @if ($c->handover_at) <flux:badge size="sm" color="green" icon="hand-raised">{{ __('Übergabe') }}</flux:badge> @endif
                 </li>
             @endforeach
         </ul>
     @endif
+
+    <flux:modal name="dispatch" class="w-full md:w-2xl">
+        @php($delivery = $this->delivery)
+        <div class="space-y-5">
+            <flux:heading size="lg">{{ __('Rechnungen versenden') }}</flux:heading>
+            <flux:text>{{ __('Alle Rechnungen bis :month, die noch nicht zugestellt wurden.', ['month' => $this->period()->format('m/Y')]) }}</flux:text>
+
+            <div class="space-y-2 rounded-lg bg-zinc-50 p-3 text-sm dark:bg-zinc-800">
+                <div class="flex gap-2">
+                    <flux:icon.envelope variant="mini" class="mt-0.5 shrink-0 text-emerald-600" />
+                    <div>
+                        <strong>{{ $delivery['by_email'] }}</strong> {{ __('per E-Mail an die Mieter.') }}
+                        {{ __('Danach Versandbericht mit Tabelle und allen PDFs an:') }} <span class="[overflow-wrap:anywhere]">{{ implode(', ', $delivery['report_to']) ?: '–' }}</span>
+                    </div>
+                </div>
+                <div class="flex gap-2">
+                    <flux:icon.hand-raised variant="mini" class="mt-0.5 shrink-0 text-emerald-600" />
+                    <div>
+                        <strong>{{ $delivery['by_landlord'] }}</strong> {{ __('an den Vermieter zur persönlichen Übergabe (Tabelle und PDFs) an:') }} <span class="[overflow-wrap:anywhere]">{{ implode(', ', $delivery['handover_to']) ?: '–' }}</span>
+                    </div>
+                </div>
+            </div>
+
+            @foreach ($delivery['problems'] as $problem)
+                <flux:callout color="red" icon="exclamation-triangle" :heading="$problem" />
+            @endforeach
+            @if ($delivery['problems'])
+                <flux:button size="sm" icon="cog-6-tooth" :href="route('admin.settings')" wire:navigate>{{ __('Zu den Einstellungen') }}</flux:button>
+            @endif
+
+            <div class="max-h-64 overflow-y-auto rounded border border-zinc-200 text-sm dark:border-zinc-700">
+                <table class="w-full">
+                    <thead class="bg-zinc-50 text-xs text-zinc-500 dark:bg-zinc-800">
+                        <tr><th class="px-2 py-1 text-start">{{ __('Rechnung') }}</th><th class="px-2 py-1 text-start">{{ __('Mieter') }}</th><th class="px-2 py-1 text-start">{{ __('Zustellung') }}</th><th class="px-2 py-1 text-end">{{ __('Brutto') }}</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($delivery['pending'] as $p)
+                            <tr class="border-t border-zinc-100 dark:border-zinc-700" wire:key="pending-{{ $p->id }}">
+                                <td class="px-2 py-1 whitespace-nowrap">{{ $p->formattedNumber() }}</td>
+                                <td class="px-2 py-1">{{ $p->tenant->name }}</td>
+                                <td class="px-2 py-1 [overflow-wrap:anywhere]">{{ $p->tenant->deliversByEmail() ? $p->tenant->email : __('persönliche Übergabe') }}</td>
+                                <td class="px-2 py-1 text-end whitespace-nowrap">{{ number_format((float) $p->gross_amount, 2, ',', '.') }} €</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close><flux:button variant="ghost">{{ __('Abbrechen') }}</flux:button></flux:modal.close>
+                <flux:button variant="primary" icon="paper-airplane" wire:click="dispatchInvoices" wire:loading.attr="disabled" :disabled="$delivery['pending']->isEmpty() || $delivery['problems']">{{ __('Jetzt versenden') }}</flux:button>
+            </div>
+        </div>
+    </flux:modal>
+
+    <flux:modal name="reset" class="w-full md:w-xl">
+        <form wire:submit="resetSettlements" class="space-y-5">
+            <flux:heading size="lg">{{ __('Abrechnungen löschen und neu beginnen') }}</flux:heading>
+            <flux:callout color="red" icon="exclamation-triangle" :heading="__('Löscht alle Abrechnungen ab dem gewählten Monat: Monatsabrechnungen, Rechnungen, Sammel- und Stornorechnungen. Die Zählerstände bleiben erhalten. Das kann nicht rückgängig gemacht werden.')" />
+
+            <flux:input type="month" wire:model.live="resetFrom" :label="__('Ab Monat')" />
+            @if ($preview = $this->resetPreview)
+                <flux:text>
+                    @if ($preview['settlements'])
+                        {{ __(':count Abrechnungen von :first bis :last, davon :numbered mit Rechnungsnummer und :delivered bereits zugestellt.', [
+                            'count' => $preview['settlements'],
+                            'first' => $preview['first']->format('m/Y'),
+                            'last' => $preview['last']->format('m/Y'),
+                            'numbered' => $preview['numbered'],
+                            'delivered' => $preview['delivered'],
+                        ]) }}
+                        @if ($preview['delivered'])
+                            {{ __('Bereits zugestellte Rechnungen bleiben bei den Mietern, ihre Nummern werden neu vergeben.') }}
+                        @endif
+                    @else
+                        {{ __('Ab diesem Monat gibt es keine Abrechnungen.') }}
+                    @endif
+                </flux:text>
+            @endif
+
+            <flux:input type="number" min="1" wire:model="resetNextNumber" :label="__('Nächste Rechnungsnummer')"
+                :description="__('Die nächste Rechnung erhält diese Nummer (Präfix und Stellen aus den Einstellungen).')" />
+            <flux:checkbox wire:model="resetDeleteCalculated" :label="__('Auch die bei der Abrechnung berechneten Zählerstände löschen')" :description="__('Nur wenn diese Stände falsch waren. Dann müssen die Monate ab dem gewählten Monat der Reihe nach neu abgerechnet werden. Ohne Haken kann ab jedem Monat neu abgerechnet werden.')" />
+            <flux:input wire:model="resetConfirm" :label="__('Zur Bestätigung RESET eingeben')" autocomplete="off" />
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close><flux:button variant="ghost">{{ __('Abbrechen') }}</flux:button></flux:modal.close>
+                <flux:button type="submit" variant="danger" icon="trash" wire:loading.attr="disabled">{{ __('Endgültig löschen') }}</flux:button>
+            </div>
+        </form>
+    </flux:modal>
 
     <flux:modal name="bulk-settle" class="md:w-md">
         <div class="space-y-5">
@@ -451,6 +663,9 @@ new #[Title('Abrechnung')] class extends Component {
                         @endif
                         @if ($d->emailed_at)
                             <flux:badge color="green" icon="envelope">{{ __('Versendet am :date', ['date' => $d->emailed_at->format('d.m.Y H:i')]) }}</flux:badge>
+                        @endif
+                        @if ($d->handover_at)
+                            <flux:badge color="green" icon="hand-raised">{{ __('Am :date an den Vermieter zur Übergabe', ['date' => $d->handover_at->format('d.m.Y H:i')]) }}</flux:badge>
                         @endif
                     </div>
                 </div>
