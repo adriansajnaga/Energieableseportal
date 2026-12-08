@@ -1,5 +1,6 @@
 @php
     $money = fn ($v) => '<span style="white-space:nowrap;">'.number_format((float) $v, 2, ',', '.').' €</span>';
+    $kwh = fn ($v) => '<span style="white-space:nowrap;">'.number_format((float) $v, 0, ',', '.').' kWh</span>';
     // Senkrechte Striche würden die Markdown-Tabelle zerlegen.
     $cell = fn ($v) => e(str_replace('|', '/', (string) $v));
     $small = fn ($v) => '<br><span style="color:#718096;font-size:13px;">'.$cell($v).'</span>';
@@ -36,6 +37,8 @@ Folgende Rechnungen wurden per E-Mail an die Mieter versendet. Die Rechnungen si
 @endforeach
 | **Summe** | | | | **{!! $money($settlements->sum('gross_amount')) !!}** |
 </x-mail::table>
+@elseif (! $failed)
+Diesmal wurden keine Rechnungen per E-Mail an Mieter versendet.
 @endif
 @if ($failed)
 
@@ -47,6 +50,19 @@ Folgende Rechnungen wurden per E-Mail an die Mieter versendet. Die Rechnungen si
 @foreach ($failed as $row)
 | {!! $cell($row['settlement']->tenant->name) !!}{!! $small($row['settlement']->tenant->email) !!} | {!! $number($row['settlement']) !!} | {!! $cell(\Illuminate\Support\Str::limit($row['error'], 120)) !!} |
 @endforeach
+</x-mail::table>
+@endif
+@if ($flat->isNotEmpty())
+
+**Abrechnungen ohne Rechnung (Pauschale)** – diese Mieter erhalten keine Rechnung. Zur Kontrolle sind die Kontrollabrechnungen angehängt.
+
+<x-mail::table>
+| Mieter / Zähler | Zeitraum | Verbrauch | Netto | Brutto |
+|:--|:--|--:|--:|--:|
+@foreach ($flat as $s)
+| {!! $cell($s->tenant->name) !!}{!! $small($s->meterNumbers()) !!} | {{ $period($s) }} | {!! $kwh($s->billed_kwh) !!} | {!! $money($s->net_amount) !!} | {!! $money($s->gross_amount) !!} |
+@endforeach
+| **Summe** | | **{!! $kwh($flat->sum('billed_kwh')) !!}** | **{!! $money($flat->sum('net_amount')) !!}** | **{!! $money($flat->sum('gross_amount')) !!}** |
 </x-mail::table>
 @endif
 @endif

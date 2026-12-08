@@ -71,6 +71,7 @@ php artisan energie:import-legacy --photos="C:/sciezka/do/starego/uploads/readin
 - Przy najemcy „Zustellung der Rechnungen”: **e-mailem do najemcy** albo **przez wynajmującego** (przekazanie osobiście, np. najemcy bez adresu e-mail). Najemca bez adresu e-mail zawsze trafia do przekazania osobiście.
 - W „Einstellungen → Vermieter”: „E-Mail Vermieter: Versandbericht” i „E-Mail Vermieter: Rechnungen zur Übergabe” (w każdym polu jeden lub kilka adresów oddzielonych przecinkiem; puste drugie pole = adres raportu).
 - „Abrechnung → Rechnungen versenden” wysyła wszystkie jeszcze niedoręczone faktury do wybranego miesiąca (bez stornowanych): e-mailem do najemców, a potem do wynajmującego dwa e-maile: **raport wysyłki** (tabela: najemca, adres, kiedy wysłano, numer faktury, okres, kwota brutto; w załączniku wysłane faktury, plus lista nieudanych wysyłek) i **faktury do przekazania osobiście** (tabela i PDF do wydruku). Doręczone faktury mają status „Versendet” albo „Übergabe” (`settlements.emailed_at` / `handover_at`); nieudane wysyłki zostają do ponownej wysyłki.
+- Rozliczenia najemców z ryczałtem (bez faktury, „Pauschale”) też trafiają do wynajmującego: w raporcie wysyłki jest osobna tabela „Abrechnungen ohne Rechnung (Pauschale)” (najemca, licznik, okres, zużycie kWh, netto, brutto) z rozliczeniami kontrolnymi (PDF) w załączniku. Sam najemca nic nie dostaje. Wysłane mają status „An Vermieter” (`handover_at`).
 - Wysyłka idzie od razu (bez kolejki), więc przy wielu fakturach trwa dłużej.
 
 ## Usuwanie rozliczeń i nowy początek

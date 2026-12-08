@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\ReadingSource;
+use App\Enums\SettlementType;
 use App\Mail\InvoiceMail;
 use App\Mail\LandlordInvoicesMail;
 use App\Models\Reading;
@@ -42,7 +43,7 @@ it('sends invoices to tenants by email, the rest to the landlord, and reports to
 
     $result = $dispatcher->dispatch($this->month);
 
-    expect($result)->toBe(['emailed' => $byEmail, 'handover' => $byLandlord, 'errors' => []]);
+    expect($result)->toBe(['emailed' => $byEmail, 'handover' => $byLandlord, 'flat' => 0, 'errors' => []]);
     Mail::assertSent(InvoiceMail::class, $byEmail);
     Mail::assertSent(LandlordInvoicesMail::class, fn (LandlordInvoicesMail $mail) => $mail->kind === LandlordInvoicesMail::HANDOVER
         && $mail->hasTo('uebergabe@example.com') && count($mail->attachments()) === $byLandlord);
@@ -69,6 +70,46 @@ it('lists invoice number, tenant, period, amount and send time in the landlord r
 
     $handover = (new LandlordInvoicesMail(LandlordInvoicesMail::HANDOVER, $sent))->render();
     expect($handover)->toContain('persönlichen Übergabe')->toContain($sent[1]->formattedNumber());
+});
+
+it('sends the settlements of flat-rate tenants to the landlord with the report', function () {
+    Mail::fake();
+    Setting::put('landlord_report_email', 'buero@example.com');
+
+    // Pauschalmieter (trotz E-Mail-Zustellung): nur Kontrollabrechnungen ohne Rechnungsnummer.
+    $tenant = Tenant::orderBy('id')->first();
+    $tenant->update(['issues_invoices' => false]);
+    Settlement::where('tenant_id', $tenant->id)->where('type', SettlementType::Invoice)->update(['invoice_number' => null, 'invoice_date' => null]);
+    $flat = Settlement::flatRate()->whereNull('cancelled_at')->count();
+    expect($flat)->toBeGreaterThan(0);
+
+    Volt::actingAs($this->admin)->test('settlements.index', ['month' => $this->month->format('Y-m')])
+        ->assertSee(__('Kontrollabrechnung'))
+        ->assertSee(__('nur an den Vermieter (Pauschale)'));
+
+    $dispatcher = app(InvoiceDispatcher::class);
+    expect($dispatcher->pending($this->month)->filter->isFlatRate())->toHaveCount($flat);
+
+    $result = $dispatcher->dispatch($this->month);
+
+    expect($result['flat'])->toBe($flat);
+    Mail::assertNotSent(InvoiceMail::class, fn (InvoiceMail $mail) => $mail->hasTo($tenant->email));
+    Mail::assertSent(LandlordInvoicesMail::class, fn (LandlordInvoicesMail $mail) => $mail->kind === LandlordInvoicesMail::REPORT
+        && $mail->flat->count() === $flat
+        && count($mail->attachments()) === $mail->settlements->count() + $flat
+        && str_contains($mail->envelope()->subject, "$flat Abrechnungen ohne Rechnung"));
+
+    expect(Settlement::flatRate()->whereNull('cancelled_at')->whereNull('handover_at')->count())->toBe(0)
+        ->and($dispatcher->pending($this->month))->toBeEmpty();
+
+    $flatSettlements = Settlement::flatRate()->with('tenant')->get();
+    $html = (new LandlordInvoicesMail(LandlordInvoicesMail::REPORT, collect(), [], $flatSettlements))->render();
+
+    expect($html)->toContain('Abrechnungen ohne Rechnung (Pauschale)')
+        ->toContain('Diesmal wurden keine Rechnungen')
+        ->toContain(e($tenant->name))
+        ->toContain(number_format((float) $flatSettlements->sum('net_amount'), 2, ',', '.'))
+        ->toContain('kWh');
 });
 
 it('sends nothing while a landlord address is missing', function () {

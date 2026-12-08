@@ -11,8 +11,9 @@ use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Support\Collection;
 
 /**
- * Mails an den Vermieter nach dem Rechnungsversand: Versandbericht (per E-Mail an Mieter versendete Rechnungen)
- * oder Rechnungen zur persönlichen Übergabe, jeweils als Tabelle und mit den Rechnungen als PDF im Anhang.
+ * Mails an den Vermieter nach dem Rechnungsversand: Versandbericht (per E-Mail an Mieter versendete Rechnungen
+ * und Kontrollabrechnungen der Pauschalmieter) oder Rechnungen zur persönlichen Übergabe,
+ * jeweils als Tabelle und mit den PDFs im Anhang.
  */
 class LandlordInvoicesMail extends Mailable
 {
@@ -20,11 +21,18 @@ class LandlordInvoicesMail extends Mailable
 
     public const HANDOVER = 'handover';
 
+    /** @var Collection<int, Settlement> Abrechnungen ohne Rechnung (Pauschale), nur im Versandbericht */
+    public Collection $flat;
+
     /**
      * @param  Collection<int, Settlement>  $settlements
      * @param  array<int, array{settlement: Settlement, error: string}>  $failed  nicht versendete Rechnungen (nur Versandbericht)
+     * @param  Collection<int, Settlement>|null  $flat
      */
-    public function __construct(public string $kind, public Collection $settlements, public array $failed = []) {}
+    public function __construct(public string $kind, public Collection $settlements, public array $failed = [], ?Collection $flat = null)
+    {
+        $this->flat = $flat ?? new Collection;
+    }
 
     public function envelope(): Envelope
     {
@@ -33,7 +41,9 @@ class LandlordInvoicesMail extends Mailable
 
         return new Envelope(subject: $this->kind === self::HANDOVER
             ? "Rechnungen zur persönlichen Übergabe vom $date ($count)"
-            : "Versandbericht Rechnungen vom $date: $count per E-Mail versendet".($this->failed ? ', '.count($this->failed).' fehlgeschlagen' : ''));
+            : "Versandbericht Rechnungen vom $date: $count per E-Mail versendet"
+                .($this->failed ? ', '.count($this->failed).' fehlgeschlagen' : '')
+                .($this->flat->isNotEmpty() ? ', '.$this->flat->count().' Abrechnungen ohne Rechnung' : ''));
     }
 
     public function content(): Content
@@ -42,12 +52,13 @@ class LandlordInvoicesMail extends Mailable
             'kind' => $this->kind,
             'settlements' => $this->settlements,
             'failed' => $this->failed,
+            'flat' => $this->flat,
         ]);
     }
 
     public function attachments(): array
     {
-        return $this->settlements->map(fn (Settlement $settlement) => Attachment::fromData(
+        return $this->settlements->concat($this->flat)->map(fn (Settlement $settlement) => Attachment::fromData(
             fn () => app(PdfFactory::class)->invoices(collect([$settlement]))->content(),
             $settlement->pdfFilename(),
         )->withMime('application/pdf'))->all();

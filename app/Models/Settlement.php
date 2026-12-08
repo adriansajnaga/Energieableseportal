@@ -136,6 +136,14 @@ class Settlement extends Model
         $query->whereNotNull('invoice_number');
     }
 
+    /** Abrechnungen von Pauschalmietern (Kontrollabrechnung, nie eine Rechnung), vgl. isFlatRate(). */
+    public function scopeFlatRate(Builder $query): void
+    {
+        $query->where('type', SettlementType::Invoice)
+            ->whereNull('invoice_number')
+            ->whereHas('tenant', fn (Builder $q) => $q->where('issues_invoices', false));
+    }
+
     /** Monatsabrechnungen ohne eigene Rechnung, die noch in keiner gültigen Sammelrechnung stehen. */
     public function scopeOpenForCollection(Builder $query): void
     {

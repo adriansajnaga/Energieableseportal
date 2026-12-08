@@ -279,12 +279,14 @@ new #[Title('Abrechnung')] class extends Component {
     {
         $dispatcher = app(InvoiceDispatcher::class);
         $pending = $dispatcher->pending($this->period());
-        [$byEmail, $byLandlord] = $pending->partition(fn (Settlement $s) => $s->tenant->deliversByEmail());
+        $routes = $pending->mapWithKeys(fn (Settlement $s) => [$s->id => $dispatcher->route($s)]);
 
         return [
             'pending' => $pending,
-            'by_email' => $byEmail->count(),
-            'by_landlord' => $byLandlord->count(),
+            'routes' => $routes,
+            'by_email' => $routes->filter(fn ($r) => $r === InvoiceDispatcher::EMAIL)->count(),
+            'by_landlord' => $routes->filter(fn ($r) => $r === InvoiceDispatcher::HANDOVER)->count(),
+            'flat' => $routes->filter(fn ($r) => $r === InvoiceDispatcher::FLAT)->count(),
             'report_to' => MailSettings::addresses('landlord_report_email'),
             'handover_to' => $dispatcher->handoverAddresses(),
             'problems' => $dispatcher->problems($pending),
@@ -306,9 +308,10 @@ new #[Title('Abrechnung')] class extends Component {
 
         unset($this->delivery, $this->candidates, $this->collectives, $this->cancellations, $this->detail);
         Flux::modal('dispatch')->close();
-        Flux::toast(__(':emailed per E-Mail an Mieter versendet, :handover an den Vermieter zur persönlichen Übergabe.', [
+        Flux::toast(__(':emailed per E-Mail an Mieter versendet, :handover an den Vermieter zur persönlichen Übergabe, :flat Abrechnungen ohne Rechnung an den Vermieter.', [
             'emailed' => $result['emailed'],
             'handover' => $result['handover'],
+            'flat' => $result['flat'],
         ]), variant: $result['errors'] ? 'warning' : 'success');
 
         foreach ($result['errors'] as $error) {
@@ -466,6 +469,11 @@ new #[Title('Abrechnung')] class extends Component {
                             <flux:badge size="sm" color="sky">{{ __('Sammelrechnung') }} {{ $inCollective->formattedNumber() }}</flux:badge>
                         @elseif ($s?->isFlatRate())
                             <flux:badge size="sm" color="amber">{{ __('Pauschale') }}</flux:badge>
+                            @if ($s->handover_at)
+                                <flux:tooltip :content="__('am :date im Versandbericht an den Vermieter', ['date' => $s->handover_at->format('d.m.Y H:i')])">
+                                    <flux:badge size="sm" color="green" icon="envelope">{{ __('An Vermieter') }}</flux:badge>
+                                </flux:tooltip>
+                            @endif
                             <flux:button size="xs" variant="ghost" icon="calendar-days" :href="route('pdf.tenant-year', [$candidate->tenant, $this->period()->year])" target="_blank"
                                 :tooltip="__('Jahresübersicht :year – :tenant', ['year' => $this->period()->year, 'tenant' => $candidate->tenant->name])" />
                         @elseif ($s && ! $s->is_invoiced)
@@ -547,7 +555,7 @@ new #[Title('Abrechnung')] class extends Component {
         @php($delivery = $this->delivery)
         <div class="space-y-5">
             <flux:heading size="lg">{{ __('Rechnungen versenden') }}</flux:heading>
-            <flux:text>{{ __('Alle Rechnungen bis :month, die noch nicht zugestellt wurden.', ['month' => $this->period()->format('m/Y')]) }}</flux:text>
+            <flux:text>{{ __('Alle Rechnungen und Abrechnungen ohne Rechnung bis :month, die noch nicht zugestellt wurden.', ['month' => $this->period()->format('m/Y')]) }}</flux:text>
 
             <div class="space-y-2 rounded-lg bg-zinc-50 p-3 text-sm dark:bg-zinc-800">
                 <div class="flex gap-2">
@@ -561,6 +569,12 @@ new #[Title('Abrechnung')] class extends Component {
                     <flux:icon.hand-raised variant="mini" class="mt-0.5 shrink-0 text-emerald-600" />
                     <div>
                         <strong>{{ $delivery['by_landlord'] }}</strong> {{ __('an den Vermieter zur persönlichen Übergabe (Tabelle und PDFs) an:') }} <span class="[overflow-wrap:anywhere]">{{ implode(', ', $delivery['handover_to']) ?: '–' }}</span>
+                    </div>
+                </div>
+                <div class="flex gap-2">
+                    <flux:icon.document-text variant="mini" class="mt-0.5 shrink-0 text-amber-500" />
+                    <div>
+                        <strong>{{ $delivery['flat'] }}</strong> {{ __('Abrechnungen ohne Rechnung (Pauschale): Tabelle und Kontrollabrechnungen im Versandbericht an:') }} <span class="[overflow-wrap:anywhere]">{{ implode(', ', $delivery['report_to']) ?: '–' }}</span>
                     </div>
                 </div>
             </div>
@@ -580,9 +594,13 @@ new #[Title('Abrechnung')] class extends Component {
                     <tbody>
                         @foreach ($delivery['pending'] as $p)
                             <tr class="border-t border-zinc-100 dark:border-zinc-700" wire:key="pending-{{ $p->id }}">
-                                <td class="px-2 py-1 whitespace-nowrap">{{ $p->formattedNumber() }}</td>
+                                <td class="px-2 py-1 whitespace-nowrap">{{ $p->invoice_number ? $p->formattedNumber() : __('Kontrollabrechnung').' '.$p->period->format('m/Y') }}</td>
                                 <td class="px-2 py-1">{{ $p->tenant->name }}</td>
-                                <td class="px-2 py-1 [overflow-wrap:anywhere]">{{ $p->tenant->deliversByEmail() ? $p->tenant->email : __('persönliche Übergabe') }}</td>
+                                <td class="px-2 py-1 [overflow-wrap:anywhere]">{{ match ($delivery['routes'][$p->id]) {
+                                    \App\Services\InvoiceDispatcher::EMAIL => $p->tenant->email,
+                                    \App\Services\InvoiceDispatcher::HANDOVER => __('persönliche Übergabe'),
+                                    default => __('nur an den Vermieter (Pauschale)'),
+                                } }}</td>
                                 <td class="px-2 py-1 text-end whitespace-nowrap">{{ number_format((float) $p->gross_amount, 2, ',', '.') }} €</td>
                             </tr>
                         @endforeach
@@ -665,7 +683,7 @@ new #[Title('Abrechnung')] class extends Component {
                             <flux:badge color="green" icon="envelope">{{ __('Versendet am :date', ['date' => $d->emailed_at->format('d.m.Y H:i')]) }}</flux:badge>
                         @endif
                         @if ($d->handover_at)
-                            <flux:badge color="green" icon="hand-raised">{{ __('Am :date an den Vermieter zur Übergabe', ['date' => $d->handover_at->format('d.m.Y H:i')]) }}</flux:badge>
+                            <flux:badge color="green" :icon="$d->isFlatRate() ? 'envelope' : 'hand-raised'">{{ __($d->isFlatRate() ? 'Am :date an den Vermieter gesendet' : 'Am :date an den Vermieter zur Übergabe', ['date' => $d->handover_at->format('d.m.Y H:i')]) }}</flux:badge>
                         @endif
                     </div>
                 </div>
