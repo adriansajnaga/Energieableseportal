@@ -107,7 +107,16 @@ cp "$APP/deploy/public_html/index.php" "$WEB/index.php"
 chmod -R u+rwX "$APP/storage" "$APP/bootstrap/cache"
 
 log "Migrationen"
-"$PHP" artisan migrate --force --no-interaction 2>&1
+# Der Datenbank-Host wird per DNS aufgelöst; bei vorübergehenden Störungen beim Hoster
+# ("Temporary failure in name resolution") bis zu dreimal versuchen.
+for attempt in 1 2 3; do
+    if "$PHP" artisan migrate --force --no-interaction 2>&1; then
+        break
+    fi
+    [ "$attempt" -lt 3 ] || fail "Migrationen fehlgeschlagen (Datenbank nicht erreichbar?). Deploy später erneut starten."
+    log "Migrationen fehlgeschlagen, neuer Versuch in 30 s"
+    sleep 30
+done
 
 log "Cache aufbauen"
 # Kein route:cache: im Unterverzeichnis (/em/) erkennt der Routen-Cache die Startseite nicht (405).
